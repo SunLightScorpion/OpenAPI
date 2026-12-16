@@ -13,6 +13,7 @@ https://github.com/NightDev701
 import pl.nightdev701.logger.AbstractLogger;
 import pl.nightdev701.network.task.FilterThread;
 
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.List;
@@ -33,7 +34,7 @@ public class WebFilter {
 
     public void start() {
         try {
-            server = new ServerSocket(port);
+            server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
             logger.log(Level.INFO, "Proxy Web-Filter started on port: " + port);
 
             while (true) {
