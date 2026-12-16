@@ -13,6 +13,7 @@ https://github.com/NightDev701
 */
 
 import com.unboundid.ldap.sdk.*;
+import com.unboundid.util.ssl.HostNameSSLSocketVerifier;
 import com.unboundid.util.ssl.SSLUtil;
 import pl.nightdev701.ldap.user.LdapUser;
 import pl.nightdev701.logger.AbstractLogger;
@@ -44,19 +45,13 @@ public class LdapService {
         this.logger = logger;
     }
 
-    private void connectLdap() {
-        try {
-            if (connection == null || !connection.isConnected()) {
-                connection = new LDAPConnection(ldapHost, ldapPort);
-            }
-        } catch (LDAPException e) {
-            logger.log(Level.SEVERE, "Connection failed: " + e.getMessage());
-        }
-    }
-
     private void connectLdaps(String trustStorePath) {
         try {
             if (connection == null || !connection.isConnected()) {
+                if (trustStorePath == null || trustStorePath.isBlank()) {
+                    logger.log(Level.SEVERE, "LDAPS trust store path is required.");
+                    return;
+                }
                 logger.log(Level.INFO, "Trying LDAPS connect to " + ldapHost + ":" + ldapPort);
 
                 KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
@@ -74,7 +69,9 @@ public class LdapService {
                 SSLUtil sslUtil = new SSLUtil(tmf.getTrustManagers());
                 SSLSocketFactory sslSocketFactory = sslUtil.createSSLSocketFactory();
 
-                connection = new LDAPConnection(sslSocketFactory, ldapHost, ldapPort);
+                LDAPConnectionOptions options = new LDAPConnectionOptions();
+                options.setSSLSocketVerifier(new HostNameSSLSocketVerifier(true));
+                connection = new LDAPConnection(sslSocketFactory, options, ldapHost, ldapPort);
                 logger.log(Level.INFO, "LDAPS connection established using custom CA path.");
             }
         } catch (Exception e) {
@@ -84,13 +81,14 @@ public class LdapService {
 
     public LdapUser authenticate(String username, String password, String trust) {
         try {
-
+            if (username == null || username.isBlank() || password == null) {
+                return null;
+            }
             if (connection == null || !connection.isConnected()) {
-                if (ldapPort == 636) {
-                    connectLdaps(trust);
-                } else {
-                    connectLdap();
-                }
+                connectLdaps(trust);
+            }
+            if (connection == null || !connection.isConnected()) {
+                return null;
             }
 
             String userPrincipal = username.contains("@") ? username : username + "@" + domain;
@@ -106,7 +104,7 @@ public class LdapService {
             SearchResult searchResult = connection.search(
                     baseDN,
                     SearchScope.SUB,
-                    "(sAMAccountName=" + username + ")",
+                    Filter.createEqualityFilter("sAMAccountName", username),
                     "dn", "cn", "mail", "sAMAccountName"
             );
 
@@ -116,6 +114,11 @@ public class LdapService {
             }
 
             SearchResultEntry userEntry = searchResult.getSearchEntries().get(0);
+            String returnedUsername = userEntry.getAttributeValue("sAMAccountName");
+            if (returnedUsername == null || !returnedUsername.equalsIgnoreCase(username)) {
+                logger.log(Level.WARNING, "LDAP search returned an unexpected account.");
+                return null;
+            }
             String userDN = userEntry.getDN();
 
             logger.log(Level.INFO, "Authenticated: " + username);
